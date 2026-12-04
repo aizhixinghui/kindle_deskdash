@@ -1,6 +1,6 @@
 # Kindle DeskDash
 
-把越狱后的 Kindle（KOReader / MiuRead）横屏变成一张常亮的桌面看板：时钟、日历、天气、六条待办，点一下待办就能在电脑上同步勾选结果。
+把越狱后的 Kindle（KOReader）横屏变成一张常亮的桌面看板：时钟、日历、天气、六条待办，点一下待办就能在电脑上同步勾选结果。
 
 ## 它怎么工作
 
@@ -31,7 +31,6 @@ mac-service/
   install-autostart.sh           安装 launchd 开机自启
   com.kindle.deskdash.plist      launchd 模板（__PROJECT__ 占位）
 data/                            运行时数据，已 gitignore
-备份/                             设备配置/书籍快照，已 gitignore
 ```
 
 ## 在 Mac 上准备服务
