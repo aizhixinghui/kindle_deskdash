@@ -1,0 +1,9 @@
+{
+  "service_base": "http://192.168.3.5:8787",
+  "weather_lat": 31.2304,
+  "weather_lon": 121.4737,
+  "weather_url": "https://api.open-meteo.com/v1/forecast",
+  "boot_dashboard": true,
+  "state_interval": 120,
+  "weather_interval": 1800
+}
