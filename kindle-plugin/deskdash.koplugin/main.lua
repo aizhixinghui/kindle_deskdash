@@ -14,6 +14,10 @@ Layout notes:
 - Layout is computed from the actual blitbuffer size, not Screen's cached
   size, so a just-broadcast rotation cannot leave us drawing into stale
   dimensions.
+- E-ink refresh: routine repaints use non-flashing "ui" updates, with one
+  flashing "full" refresh every FULL_REFRESH_INTERVAL. We avoid "partial"
+  because KOReader promotes it to full on its own every FULL_REFRESH_COUNT
+  (default 6) repaints, which would defeat our own cadence.
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -36,6 +40,11 @@ local _ = require("gettext")
 local PluginShare = require("pluginshare")
 
 local M = {}
+
+-- Routine repaints are non-flashing "ui"; a flashing "full" refresh is forced
+-- at most once every five minutes. A full refresh also resets KOReader's
+-- internal partial-refresh promotion counter, so the two cadences stay in sync.
+local FULL_REFRESH_INTERVAL = 300 -- seconds
 
 local SETTINGS_DIR = DataStorage:getSettingsDir()
 local CONFIG_FILE = SETTINGS_DIR .. "/deskdash_config.json"
@@ -226,6 +235,8 @@ function DeskDashWidget:init()
     self.config = self.config or loadConfig()
     self.cache = self.cache or {}
     self.hitboxes = {}
+    -- UIManager:show(widget, "full") already flashed once at creation time.
+    self.last_full_refresh = os.time()
     local w, h = surfaceSize(nil)
     self.dimen = Geom:new{ x = 0, y = 0, w = w, h = h }
     self:registerTouchZones({
@@ -242,6 +253,21 @@ function DeskDashWidget:init()
             handler = function() return true end,
         },
     })
+end
+
+-- Mark the board dirty with a non-flashing "ui" refresh, except once every
+-- FULL_REFRESH_INTERVAL seconds, where a flashing "full" refresh clears any
+-- ghosting. "ui" is deliberately used instead of "partial": KOReader auto-
+-- promotes "partial" to full every FULL_REFRESH_COUNT (default 6) repaints,
+-- which would flash far more often than our own five-minute cadence.
+function DeskDashWidget:markDirty()
+    local now = os.time()
+    if now - (self.last_full_refresh or 0) >= FULL_REFRESH_INTERVAL then
+        self.last_full_refresh = now
+        UIManager:setDirty(self, "full")
+    else
+        UIManager:setDirty(self, "ui")
+    end
 end
 
 function DeskDashWidget:computeLayout(bb)
@@ -477,7 +503,7 @@ function DeskDashWidget:toggleTodo(idx)
     if not t then return end
     t.done = not t.done
     writeJsonFile(CACHE_FILE, self.cache)
-    UIManager:setDirty(self, "full")
+    self:markDirty()
     self:postTodo(idx, t.done)
 end
 
@@ -535,7 +561,7 @@ function DeskDashWidget:fetchWeather()
         logger.warn("DeskDash: weather fetch failed", err)
     end
     writeJsonFile(CACHE_FILE, self.cache)
-    UIManager:setDirty(self, "full")
+    self:markDirty()
 end
 
 function DeskDashWidget:fetchState()
@@ -548,7 +574,7 @@ function DeskDashWidget:fetchState()
         writeJsonFile(CACHE_FILE, self.cache)
         -- Host is back: resume the wake lock so the board keeps refreshing.
         setDashboardKeepAlive(true)
-        UIManager:setDirty(self, "full")
+        self:markDirty()
     else
         -- Host unreachable: release the wake lock so Kindle may suspend and
         -- show its screensaver instead of draining battery on a stale board.
@@ -556,7 +582,7 @@ function DeskDashWidget:fetchState()
         self.cache.host_connected = false
         setDashboardKeepAlive(false)
         writeJsonFile(CACHE_FILE, self.cache)
-        UIManager:setDirty(self, "full")
+        self:markDirty()
     end
 end
 
@@ -630,7 +656,7 @@ function DeskDash:showDashboard()
         onRefresh = function()
             widget:fetchWeather()
             widget:fetchState()
-            UIManager:setDirty(widget, "full")
+            widget:markDirty()
         end,
     }
     -- Only stay awake if the host was reachable last time. fetchState (0.4s
@@ -676,7 +702,7 @@ function DeskDash:showDashboard()
 
     local function tick()
         if self.widget ~= widget then return end
-        UIManager:setDirty(widget, "full")
+        widget:markDirty()
         local t = os.time() + 8 * 3600
         local last = widget.cache.state_fetched_at or ""
         local y, mo, d, hh, mm, ss = last:match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
@@ -689,6 +715,18 @@ function DeskDash:showDashboard()
         self.tick_timer = UIManager:scheduleIn(30, tick)
     end
     self.tick_timer = UIManager:scheduleIn(30, tick)
+
+    -- Minute-boundary clock refresh. The 30s data tick can leave the displayed
+    -- minute up to 30s stale; repaint just after each whole minute so the
+    -- clock flips within ~1s of the real boundary. Uses markDirty -> the
+    -- non-flashing "ui" refresh. os.time() % 60 is epoch seconds (timezone
+    -- independent), so 60 - it + a small margin lands just past the minute.
+    local function minuteTick()
+        if self.widget ~= widget then return end
+        widget:markDirty()
+        self.minute_timer = UIManager:scheduleIn(60 - (os.time() % 60) + 0.3, minuteTick)
+    end
+    self.minute_timer = UIManager:scheduleIn(60 - (os.time() % 60) + 0.3, minuteTick)
 end
 
 function DeskDash:closeDashboard()
@@ -698,6 +736,10 @@ function DeskDash:closeDashboard()
     if self.tick_timer then
         UIManager:unschedule(self.tick_timer)
         self.tick_timer = nil
+    end
+    if self.minute_timer then
+        UIManager:unschedule(self.minute_timer)
+        self.minute_timer = nil
     end
     if self.guard_timer then
         UIManager:unschedule(self.guard_timer)
