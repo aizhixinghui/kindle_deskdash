@@ -1,7 +1,8 @@
 --[[--
 DeskDash: a landscape desk dashboard for Kindle Paperwhite running KOReader.
 
-Shows clock, calendar, Shanghai weather and six todos.
+Shows clock, calendar, Shanghai weather, six todos, battery level and
+host connection status.
 Weather is fetched by the device directly from Open-Meteo.
 Todos come from a small service on the Mac, with a local cache so the
 dashboard still works when the Mac is asleep.
@@ -424,13 +425,38 @@ function DeskDashWidget:paintTo(bb, x, y)
     drawTextCenter(bb, "刷新数据", b2x + math.floor(b2w / 2), by3 + 15, 20, false)
     table.insert(self.hitboxes, { x = b2x, y = by3, w = b2w, h = bh3,
         action = function() self.onRefresh() end })
+    -- Data timestamp + host connection status on the left of the bottom bar.
+    local status_x = L.M
     local src = self.cache.weather_fetched_at or self.cache.state_fetched_at
     if src then
         local stamp = tostring(src):match("T(%d%d:%d%d)")
         if stamp then
-            drawText(bb, "数据 " .. stamp, L.M, by3 + 18, 14, false, Blitbuffer.COLOR_DARK_GRAY)
+            local ttext = "数据 " .. stamp
+            drawText(bb, ttext, status_x, by3 + 18, 14, false, Blitbuffer.COLOR_DARK_GRAY)
+            status_x = status_x + textSize(ttext, 14, false) + 18
         end
     end
+    local connected = self.cache.host_connected == true
+    local conn_text = connected and "● 已连接" or "○ 断连"
+    drawText(bb, conn_text, status_x, by3 + 18, 14, false,
+        connected and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY)
+
+    -- Battery level: device-local, no network or Mac required.
+    local battery_text = "电量 --"
+    local ok_cap, cap = pcall(function()
+        if not Device:hasBattery() then return nil end
+        return Device:getPowerDevice():getCapacity()
+    end)
+    if ok_cap and cap then
+        local charging = false
+        local ok_chg, chg = pcall(function()
+            local pd = Device:getPowerDevice()
+            return pd.isCharging and pd:isCharging() or false
+        end)
+        if ok_chg then charging = chg end
+        battery_text = (charging and "充电中 " or "电量 ") .. tostring(cap) .. "%"
+    end
+    drawTextCenter(bb, battery_text, L.W / 2, by3 + 15, 20, false)
 end
 
 function DeskDashWidget:onTap(arg, ges)
@@ -518,9 +544,18 @@ function DeskDashWidget:fetchState()
     if ok and data and type(data.todos) == "table" then
         self.cache.todos = data.todos
         self.cache.state_fetched_at = os.date("!%FT%T", os.time() + 8 * 3600)
+        self.cache.host_connected = true
         writeJsonFile(CACHE_FILE, self.cache)
+        -- Host is back: resume the wake lock so the board keeps refreshing.
+        setDashboardKeepAlive(true)
         UIManager:setDirty(self, "full")
     else
+        -- Host unreachable: release the wake lock so Kindle may suspend and
+        -- show its screensaver instead of draining battery on a stale board.
+        -- The 30s tick keeps retrying, so a returning host restores it.
+        self.cache.host_connected = false
+        setDashboardKeepAlive(false)
+        writeJsonFile(CACHE_FILE, self.cache)
         UIManager:setDirty(self, "full")
     end
 end
@@ -598,7 +633,10 @@ function DeskDash:showDashboard()
             UIManager:setDirty(widget, "full")
         end,
     }
-    setDashboardKeepAlive(true)
+    -- Only stay awake if the host was reachable last time. fetchState (0.4s
+    -- later) confirms and flips this either way, so a disconnected host never
+    -- keeps the device lit. First run (no cached flag yet) stays awake.
+    setDashboardKeepAlive(cache.host_connected ~= false)
     self.widget = widget
     UIManager:show(widget, "full")
 

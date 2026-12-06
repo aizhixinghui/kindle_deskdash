@@ -1,6 +1,6 @@
 # Kindle DeskDash
 
-把越狱后的 Kindle（KOReader）横屏变成一张常亮的桌面看板：时钟、日历、天气、六条待办，点一下待办就能在电脑上同步勾选结果。
+把越狱后的 Kindle（KOReader）横屏变成一张桌面看板：时钟、日历、天气、六条待办、电量和主机连接状态，点一下待办就能在电脑上同步勾选结果。
 
 ## 它怎么工作
 
@@ -15,8 +15,9 @@ Mac (Python 标准库 HTTP 服务)
 └─ /            浏览器编辑页
 ```
 
-- 电脑休眠或不在同一 Wi-Fi 时，Kindle 用本地缓存继续显示，恢复后自动同步。
+- 电脑休眠或不在同一 Wi-Fi 时，Kindle 用本地缓存继续显示，恢复后自动同步；底部会显示「● 已连接 / ○ 断连」。
 - 天气与待办分走两条链路：天气不经过电脑，所以电脑关机时天气仍会刷新。
+- 电量为设备本地读取，不依赖电脑和网络。
 
 ## 目录结构
 
@@ -79,7 +80,7 @@ dot_clean -m /Volumes/Kindle/koreader/plugins/deskdash.koplugin
 
 ## 注意事项
 
-- 看板显示期间会通过 `lipc-set-prop com.lab126.powerd preventScreenSaver 1` 阻止屏保，退出看板时恢复。若 KOReader 被强杀，该属性可能残留为 1。
+- 看板显示且主机可连时通过 `lipc-set-prop com.lab126.powerd preventScreenSaver 1` 阻止屏保；与主机断连或退出看板时会自动释放、允许进入屏保省电。若 KOReader 被强杀，该属性可能残留为 1。
 - 本仓库不包含任何个人待办、运行时数据、书籍或设备配置快照；`data/`、`备份/` 均已在 `.gitignore` 中排除。
 
 ## License
