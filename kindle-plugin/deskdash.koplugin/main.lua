@@ -51,7 +51,14 @@ local CONFIG_FILE = SETTINGS_DIR .. "/deskdash_config.json"
 local CACHE_FILE = SETTINGS_DIR .. "/deskdash_cache.json"
 
 local DEFAULT_CONFIG = {
-    service_base = "http://YOUR_MAC_LAN_IP:8787",
+    service_base = "https://YOUR_DOMAIN/deskdash",
+    -- Optional HTTP Basic Auth. Leave empty if the proxy is open (e.g. LAN).
+    auth_user = "",
+    auth_password = "",
+    -- Old Kindle firmware may reject modern CA chains. When service_base is
+    -- HTTPS, retry over plain HTTP if TLS fails. NOTE: Basic Auth credentials
+    -- travel in cleartext on that fallback path — set false on untrusted nets.
+    allow_http_fallback = true,
     weather_lat = 31.2304,
     weather_lon = 121.4737,
     weather_url = "https://api.open-meteo.com/v1/forecast",
@@ -225,6 +232,77 @@ local function httpJson(url, reqfn, timeout)
     local ok, data = pcall(JSON.decode, body)
     if not ok then return nil, code end
     return data, code
+end
+
+-- Build Basic Auth headers from config. Returns a headers table (possibly
+-- empty) that can be merged into any socket request.
+local function authHeaders(cfg)
+    local headers = {}
+    if cfg.auth_user and cfg.auth_user ~= "" then
+        local ok, mime = pcall(require, "mime")
+        if ok and mime.b64 then
+            local raw = cfg.auth_user .. ":" .. (cfg.auth_password or "")
+            headers["Authorization"] = "Basic " .. mime.b64(raw)
+        else
+            logger.warn("DeskDash: mime module unavailable, Basic Auth skipped")
+        end
+    end
+    return headers
+end
+
+-- Request JSON from the DeskDash host. Uses the same HTTPS-first / HTTP-
+-- fallback strategy as the weather call so a stale Kindle CA store does not
+-- break the todo sync. `method` / `body` turn it into a POST.
+local function hostJson(cfg, path, opts)
+    opts = opts or {}
+    local base = cfg.service_base
+    if not base or base == "" then return nil, "no service_base" end
+    local headers = authHeaders(cfg)
+    if opts.body then
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = tostring(#opts.body)
+    end
+
+    local function attempt(url, reqfn)
+        local sink = {}
+        local request_table = {
+            url = url,
+            sink = ltn12.sink.table(sink),
+            headers = headers,
+        }
+        if opts.body then
+            request_table.method = opts.method or "POST"
+            request_table.source = ltn12.source.string(opts.body)
+        end
+        socketutil:set_timeout(opts.timeout or 5, (opts.timeout or 5) * 3)
+        local code = socket.skip(1, reqfn(request_table))
+        socketutil:reset_timeout()
+        local response = table.concat(sink)
+        if code ~= 200 or response == "" then return nil, tostring(code) end
+        local ok, data = pcall(JSON.decode, response)
+        if not ok then return nil, "bad json" end
+        return data, nil
+    end
+
+    local url = base .. path
+    local err
+    if base:match("^https://") then
+        local ok_ssl, ssl = pcall(require, "ssl.https")
+        if ok_ssl then
+            local data
+            data, err = attempt(url, ssl.request)
+            if data then return data, nil end
+        else
+            err = "no ssl.https module"
+        end
+        if cfg.allow_http_fallback == false then return nil, err end
+        local http_url = base:gsub("^https://", "http://")
+        local data
+        data, err = attempt(http_url .. path, require("socket.http").request)
+        if data then return data, nil end
+        return nil, err
+    end
+    return attempt(url, require("socket.http").request)
 end
 
 local DeskDashWidget = InputContainer:extend{
@@ -508,23 +586,14 @@ function DeskDashWidget:toggleTodo(idx)
 end
 
 function DeskDashWidget:postTodo(idx, done)
-    local base = self.config.service_base
-    if not base or base == "" then return end
     local body = JSON.encode({ id = idx, done = done })
-    local url = base .. "/api/todos"
-    local ok, err = pcall(function()
-        socketutil:set_timeout(3, 6)
-        local code = socket.skip(1, require("socket.http").request({
-            url = url,
-            method = "POST",
-            source = ltn12.source.string(body),
-            headers = { ["Content-Type"] = "application/json", ["Content-Length"] = tostring(#body) },
-            sink = ltn12.sink.table({}),
-        }))
-        socketutil:reset_timeout()
-        if code ~= 200 then logger.warn("DeskDash: todo POST failed", code) end
-    end)
-    if not ok then logger.warn("DeskDash: todo POST error", err) end
+    local ok, data, err = pcall(hostJson, self.config, "/api/todos",
+        { body = body, method = "POST", timeout = 3 })
+    if not ok then
+        logger.warn("DeskDash: todo POST error", data)
+    elseif not data then
+        logger.warn("DeskDash: todo POST failed", err)
+    end
 end
 
 function DeskDashWidget:fetchWeather()
@@ -565,8 +634,7 @@ function DeskDashWidget:fetchWeather()
 end
 
 function DeskDashWidget:fetchState()
-    local url = self.config.service_base .. "/api/state"
-    local ok, data = pcall(httpJson, url, require("socket.http").request, 3)
+    local ok, data = pcall(hostJson, self.config, "/api/state", { timeout = 3 })
     if ok and data and type(data.todos) == "table" then
         self.cache.todos = data.todos
         self.cache.state_fetched_at = os.date("!%FT%T", os.time() + 8 * 3600)

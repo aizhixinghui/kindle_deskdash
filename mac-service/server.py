@@ -17,7 +17,9 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 TODOS_FILE = os.path.join(DATA_DIR, "todos.json")
 
-HOST = "0.0.0.0"
+# Local-only: in cloud deployments Nginx terminates TLS in front and proxies
+# to this port. On a Mac with no reverse proxy, change back to "0.0.0.0".
+HOST = "127.0.0.1"
 PORT = 8787
 CST = timezone(timedelta(hours=8))
 
@@ -114,9 +116,9 @@ small{color:#666}
 <script>
 let todos=[];
 function render(){const box=document.getElementById('todos');box.innerHTML='';todos.forEach((t,i)=>{const row=document.createElement('div');row.className='row';const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!t.done;cb.onchange=()=>{t.done=cb.checked};const inp=document.createElement('input');inp.type='text';inp.value=t.text||'';inp.oninput=()=>{t.text=inp.value};row.appendChild(cb);row.appendChild(inp);box.appendChild(row)})}
-async function load(){const r=await fetch('/api/state');const d=await r.json();todos=d.todos;render()}
+async function load(){const r=await fetch('api/state');const d=await r.json();todos=d.todos;render()}
 function msg(s){document.getElementById('msg').textContent=s;setTimeout(()=>{document.getElementById('msg').textContent=''},2500)}
-async function saveTodos(){const r=await fetch('/api/todos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({todos})});msg(r.ok?'已保存':'保存失败');await load()}
+async function saveTodos(){const r=await fetch('api/todos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({todos})});msg(r.ok?'已保存':'保存失败');await load()}
 load();
 </script></body></html>"""
 

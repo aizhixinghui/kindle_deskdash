@@ -1,0 +1,17 @@
+[Unit]
+Description=DeskDash todo service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deskdash
+Group=deskdash
+WorkingDirectory=/opt/deskdash
+ExecStart=/usr/bin/python3 /opt/deskdash/mac-service/server.py
+Restart=always
+RestartSec=5
+# Logs go to journald: journalctl -u deskdash -f
+
+[Install]
+WantedBy=multi-user.target
